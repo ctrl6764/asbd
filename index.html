@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Сияющие лилии</title>
+  <!-- Telegram Web App SDK -->
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #000;
+      color: #fff;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      overflow: hidden;
+      height: 100vh;
+      height: 100dvh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Стартовый экран (как подарок перед открытием) */
+    .intro {
+      position: fixed;
+      inset: 0;
+      background: radial-gradient(circle at center, #1a0d16 0%, #000 70%);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 20px;
+      z-index: 20;
+      transition: opacity 0.8s ease, visibility 0.8s ease;
+    }
+    .intro.hidden {
+      opacity: 0;
+      visibility: hidden;
+      pointer-events: none;
+    }
+    .intro-title {
+      font-size: 18px;
+      letter-spacing: 0.08em;
+      color: rgba(255, 230, 242, 0.9);
+      text-align: center;
+      padding: 0 24px;
+    }
+    .open-btn {
+      background: linear-gradient(135deg, #f8c8dc, #e598b8);
+      color: #1a0912;
+      border: none;
+      padding: 14px 32px;
+      border-radius: 999px;
+      font-family: inherit;
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      cursor: pointer;
+      box-shadow: 0 0 25px rgba(248, 200, 220, 0.35);
+      transition: transform 0.15s ease;
+    }
+    .open-btn:active {
+      transform: scale(0.95);
+    }
+
+    .caption {
+      position: fixed;
+      bottom: max(8vh, env(safe-area-inset-bottom, 24px) + 24px);
+      left: 0;
+      right: 0;
+      text-align: center;
+      font-size: clamp(14px, 3.8vw, 18px);
+      letter-spacing: 0.08em;
+      color: rgba(255, 255, 255, 0.82);
+      opacity: 0;
+      transition: opacity 1.5s ease;
+      pointer-events: none;
+      padding: 0 20px;
+    }
+    .caption.visible {
+      opacity: 1;
+    }
+    .replay {
+      position: fixed;
+      top: max(16px, env(safe-area-inset-top, 16px));
+      right: 16px;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      color: rgba(255, 255, 255, 0.85);
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-family: inherit;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      z-index: 10;
+    }
+    .replay:active {
+      background: rgba(255, 255, 255, 0.2);
+    }
+  </style>
+</head>
+<body>
+  <div id="intro" class="intro">
+    <div id="intro-title" class="intro-title">Для тебя есть подарок</div>
+    <button id="open-btn" class="open-btn">Открыть подарок</button>
+  </div>
+
+  <canvas id="canvas"></canvas>
+  <div id="caption" class="caption">Нежность в каждом символе.</div>
+  <button id="replay" class="replay">Повторить</button>
+
+  <script>
+    // Инициализация Telegram Mini App
+    const tg = window.Telegram?.WebApp;
+    if (tg) {
+      tg.ready();
+      tg.expand();
+      if (tg.setHeaderColor) tg.setHeaderColor('#000000');
+      if (tg.setBackgroundColor) tg.setBackgroundColor('#000000');
+    }
+
+    // Персонализация из параметров URL (?name=...&msg=...)
+    const params = new URLSearchParams(window.location.search);
+    const tgFirstName = tg?.initDataUnsafe?.user?.first_name;
+    const recipientName = params.get('name') || tgFirstName;
+    const customMsg = params.get('msg');
+
+    const introEl = document.getElementById('intro');
+    const introTitleEl = document.getElementById('intro-title');
+    const openBtn = document.getElementById('open-btn');
+    const captionEl = document.getElementById('caption');
+    const replayBtn = document.getElementById('replay');
+
+    if (recipientName) {
+      introTitleEl.textContent = `${recipientName}, для тебя есть подарок`;
+    }
+    if (customMsg) {
+      captionEl.textContent = customMsg;
+    }
+
+    // Настройки canvas
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const LETTERS = [...'СИЯЮЩИЕ ЛИЛИИ'];
+    let width, height, dpr;
+
+    function resize() {
+      dpr = Math.min(window.devicePixelRatio || 1, 2);
+      width = window.innerWidth;
+      height = window.innerHeight;
+      canvas.width = width * dpr;
+      canvas.height = height * dpr;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    window.addEventListener('resize', resize);
+    resize();
+
+    const clamp = (v, min, max) => Math.max(min, Math.min(max, v));
+    function smoothstep(edge0, edge1, x) {
+      const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+      return t * t * (3 - 2 * t);
+    }
+    const mix = (a, b, t) => a + (b - a) * t;
+    function rotateY(p, angle) {
+      const c = Math.cos(angle);
+      const s = Math.sin(angle);
+      return { x: p.x * c + p.z * s, y: p.y, z: -p.x * s + p.z * c };
+    }
+
+    function createBouquet() {
+      const points = [];
+      let id = 0;
+      const flowerConfigs = [
+        { ox: 0, oy: 2.3, oz: 0, tiltX: 0, tiltZ: 0, scale: 1.05, hue: [248, 210, 232] },
+        { ox: -1.6, oy: 1.9, oz: 0.7, tiltX: 0.25, tiltZ: 0.45, scale: 0.88, hue: [255, 225, 240] },
+        { ox: 1.5, oy: 2.0, oz: 0.6, tiltX: 0.2, tiltZ: -0.45, scale: 0.9, hue: [240, 195, 220] },
+        { ox: -1.0, oy: 2.1, oz: -1.1, tiltX: -0.35, tiltZ: 0.3, scale: 0.85, hue: [255, 238, 248] },
+        { ox: 1.1, oy: 1.85, oz: -1.0, tiltX: -0.3, tiltZ: -0.35, scale: 0.85, hue: [232, 185, 212] },
+        { ox: 0.0, oy: 1.5, oz: 1.5, tiltX: 0.45, tiltZ: 0.05, scale: 0.82, hue: [255, 215, 235] },
+      ];
+
+      for (const cfg of flowerConfigs) {
+        const stemSteps = 55;
+        for (let i = 0; i < stemSteps; i++) {
+          const t = i / stemSteps;
+          const x = mix(cfg.ox * 0.12, cfg.ox, Math.pow(t, 1.35)) + (Math.random() - 0.5) * 0.12;
+          const y = mix(-3.6, cfg.oy - 0.15, t);
+          const z = mix(cfg.oz * 0.12, cfg.oz, Math.pow(t, 1.35)) + (Math.random() - 0.5) * 0.12;
+          points.push({
+            id: id++,
+            anchor: { x: x * 0.2, y: -3.6, z: z * 0.2 },
+            position: { x, y, z },
+            color: [95 + Math.random() * 40, 185 + Math.random() * 55, 110 + Math.random() * 35],
+            start: t * 1.4,
+            end: t * 1.4 + 1.2,
+            seed: Math.random(),
+            velocity: { x: (Math.random() - 0.5) * 5, y: (Math.random() - 0.2) * 4, z: (Math.random() - 0.5) * 5 }
+          });
+        }
+
+        for (let l = 0; l < 2; l++) {
+          const leafAngle = Math.atan2(cfg.oz, cfg.ox) + (l === 0 ? 0.6 : -0.6);
+          const leafSteps = 30;
+          for (let i = 0; i < leafSteps; i++) {
+            const u = i / leafSteps;
+            const spread = Math.sin(u * Math.PI * 0.85) * 1.1;
+            const x = cfg.ox * 0.35 + Math.cos(leafAngle) * spread;
+            const y = -1.6 + u * 2.2 - Math.pow(u, 2.2) * 0.6;
+            const z = cfg.oz * 0.35 + Math.sin(leafAngle) * spread;
+            points.push({
+              id: id++,
+              anchor: { x: cfg.ox * 0.2, y: -2.0, z: cfg.oz * 0.2 },
+              position: { x, y, z },
+              color: [85 + Math.random() * 40, 165 + Math.random() * 50, 95 + Math.random() * 35],
+              start: 0.6 + u * 1.2,
+              end: 1.8 + u * 1.2,
+              seed: Math.random(),
+              velocity: { x: (Math.random() - 0.5) * 6, y: (Math.random() - 0.3) * 5, z: (Math.random() - 0.5) * 6 }
+            });
+          }
+        }
+
+        const petalsCount = 6;
+        for (let p = 0; p < petalsCount; p++) {
+          const baseAngle = (p / petalsCount) * Math.PI * 2 + (cfg.ox * 0.5);
+          const rows = 14, cols = 6;
+          for (let r = 1; r <= rows; r++) {
+            const u = r / rows;
+            const petalWidth = Math.sin(u * Math.PI) * 0.42 * cfg.scale;
+            const petalLen = u * 1.15 * cfg.scale;
+            const curl = Math.pow(u, 1.8) * 0.48 * cfg.scale;
+
+            for (let c = 0; c < cols; c++) {
+              const v = (c / (cols - 1) - 0.5) * 2;
+              let lx = petalLen, ly = (0.35 * u - curl) * cfg.scale, lz = v * petalWidth;
+
+              const ca = Math.cos(baseAngle), sa = Math.sin(baseAngle);
+              let rx = lx * ca - lz * sa, rz = lx * sa + lz * ca, ry = ly;
+
+              const cx = Math.cos(cfg.tiltZ), sx = Math.sin(cfg.tiltZ);
+              let tx = rx * cx - ry * sx, ty = rx * sx + ry * cx;
+              rx = tx; ry = ty;
+
+              const cy = Math.cos(cfg.tiltX), sy = Math.sin(cfg.tiltX);
+              let ty2 = ry * cy - rz * sy, tz2 = ry * sy + rz * cy;
+              ry = ty2; rz = tz2;
+
+              const [hr, hg, hb] = cfg.hue;
+              const shade = 0.72 + u * 0.28 + (Math.random() - 0.5) * 0.1;
+
+              points.push({
+                id: id++,
+                anchor: { x: cfg.ox, y: cfg.oy - 0.3, z: cfg.oz },
+                position: { x: cfg.ox + rx, y: cfg.oy + ry, z: cfg.oz + rz },
+                color: [
+                  clamp(mix(200, hr, u) * shade, 0, 255),
+                  clamp(mix(220, hg, u) * shade, 0, 255),
+                  clamp(mix(190, hb, u) * shade, 0, 255)
+                ],
+                start: 1.0 + u * 0.8,
+                end: 2.6 + u * 0.9,
+                seed: Math.random(),
+                velocity: {
+                  x: (rx + (Math.random() - 0.5) * 0.8) * (3 + Math.random() * 4),
+                  y: (Math.random() - 0.2) * 6,
+                  z: (rz + (Math.random() - 0.5) * 0.8) * (3 + Math.random() * 4)
+                }
+              });
+            }
+          }
+        }
+      }
+      return points;
+    }
+
+    function createDust(count = 160) {
+      return Array.from({ length: count }, (_, i) => ({
+        x: Math.random(), y: Math.random(),
+        speed: 0.015 + Math.random() * 0.04,
+        alpha: 0.12 + Math.random() * 0.28,
+        letter: LETTERS[i % LETTERS.length],
+        size: 10 + Math.random() * 4
+      }));
+    }
+
+    const bouquet = createBouquet();
+    const dust = createDust(180);
+
+    const SCATTER_START = 9.5;
+    const CYCLE_END = 14.0;
+    let started = false;
+    let startTime = 0;
+
+    function startAnimation() {
+      started = true;
+      startTime = performance.now();
+      captionEl.classList.remove('visible');
+    }
+
+    openBtn.addEventListener('click', () => {
+      if (tg?.HapticFeedback) tg.HapticFeedback.impactOccurred('medium');
+      introEl.classList.add('hidden');
+      startAnimation();
+    });
+
+    replayBtn.addEventListener('click', () => {
+      if (tg?.HapticFeedback) tg.HapticFeedback.selectionChanged();
+      startAnimation();
+    });
+
+    function project(p, camDist = 11.5) {
+      const z = p.z + camDist;
+      const fov = Math.min(width, height) * 1.15;
+      const scale = fov / Math.max(z, 0.5);
+      return {
+        x: width * 0.5 + p.x * scale,
+        y: height * 0.54 - p.y * scale,
+        z,
+        scale
+      };
+    }
+
+    function render(now) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.92)';
+      ctx.fillRect(0, 0, width, height);
+
+      const elapsed = started ? (now - startTime) / 1000 : now / 1000;
+      const time = started ? (elapsed % CYCLE_END) : 0;
+
+      // Фоновые символы идут всегда
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      for (const d of dust) {
+        const y = ((d.y - elapsed * d.speed) % 1 + 1) % 1;
+        ctx.font = `${d.size}px ui-monospace, monospace`;
+        ctx.fillStyle = `rgba(210, 225, 220, ${d.alpha * 0.65})`;
+        ctx.fillText(d.letter, d.x * width, y * height);
+      }
+
+      if (started) {
+        if (time > 3.2 && time < SCATTER_START + 1.0) {
+          captionEl.classList.add('visible');
+        } else {
+          captionEl.classList.remove('visible');
+        }
+
+        const angle = time * 0.44;
+        const growth = smoothstep(0.0, 3.6, time);
+        const scatterProgress = time > SCATTER_START ? (time - SCATTER_START) : 0;
+        const projected = [];
+
+        for (const pt of bouquet) {
+          const bloom = smoothstep(pt.start, pt.end, growth * 3.5);
+          let x = mix(pt.anchor.x, pt.position.x, bloom);
+          let y = mix(pt.anchor.y, pt.position.y, bloom);
+          let z = mix(pt.anchor.z, pt.position.z, bloom);
+          let alpha = bloom;
+
+          if (scatterProgress > 0) {
+            const delay = pt.seed * 1.4;
+            const fade = smoothstep(delay, delay + 1.8, scatterProgress);
+            x += pt.velocity.x * fade;
+            y += pt.velocity.y * fade;
+            z += pt.velocity.z * fade;
+            alpha *= (1 - fade);
+          }
+
+          if (alpha <= 0.02) continue;
+
+          const rot = rotateY({ x, y, z }, angle);
+          const scr = project(rot);
+          projected.push({ ...scr, alpha, color: pt.color, letter: LETTERS[pt.id % LETTERS.length] });
+        }
+
+        projected.sort((a, b) => b.z - a.z);
+
+        for (const item of projected) {
+          const fontSize = clamp(item.scale * 0.145, 7, 16);
+          const [r, g, b] = item.color;
+          ctx.font = `600 ${fontSize}px ui-monospace, monospace`;
+          ctx.fillStyle = `rgba(${r | 0}, ${g | 0}, ${b | 0}, ${item.alpha.toFixed(3)})`;
+          ctx.fillText(item.letter, item.x, item.y);
+        }
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
